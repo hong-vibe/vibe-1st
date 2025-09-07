@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Musical Drawing Board with Multi-Track & Clear</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #111;
+      display: flex;
+    }
+    #palette {
+      width: 100px;
+      background: #222;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding-top: 20px;
+    }
+    .color-btn {
+      width: 40px;
+      height: 40px;
+      margin: 10px;
+      border-radius: 50%;
+      cursor: pointer;
+      border: 2px solid white;
+    }
+    #clearBtn {
+      margin-top: 20px;
+      padding: 6px 12px;
+      border: none;
+      border-radius: 6px;
+      background: #e74c3c;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #clearBtn:hover {
+      background: #c0392b;
+    }
+    canvas {
+      flex: 1;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div id="palette">
+    <div class="color-btn" style="background:red" data-color="red"></div>
+    <div class="color-btn" style="background:green" data-color="green"></div>
+    <div class="color-btn" style="background:blue" data-color="blue"></div>
+    <div class="color-btn" style="background:yellow" data-color="yellow"></div>
+    <button id="clearBtn">Clear</button>
+  </div>
+  <canvas id="board"></canvas>
+
+<script>
+  const canvas = document.getElementById("board");
+  const ctx = canvas.getContext("2d");
+  resizeCanvas();
+
+  let drawing = false;
+  let lastX = 0, lastY = 0;
+  let currentColor = "red"; // 기본 색상
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  // 색상별 음정 (도·미·솔·라)
+  const colorNotes = {
+    red: 261.63,    // C4
+    green: 329.63,  // E4
+    blue: 392.00,   // G4
+    yellow: 440.00  // A4
+  };
+
+  // 멀티 트랙: 기록된 노트 저장
+  let recordedNotes = [];
+  const loopInterval = 2000; // 2초마다 루프
+
+  // 팔레트 버튼 이벤트
+  document.querySelectorAll(".color-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      currentColor = btn.dataset.color;
+    });
+  });
+
+  // 클리어 버튼 이벤트
+  document.getElementById("clearBtn").addEventListener("click", () => {
+    recordedNotes = []; // 저장된 노트 초기화
+    ctx.clearRect(0, 0, canvas.width, canvas.height); // 캔버스 지우기
+  });
+
+  function playBell(baseFreq) {
+    const now = audioCtx.currentTime;
+
+    const osc1 = audioCtx.createOscillator();
+    osc1.type = "sine";
+    osc1.frequency.value = baseFreq;
+
+    const osc2 = audioCtx.createOscillator();
+    osc2.type = "sine";
+    osc2.frequency.value = baseFreq * 2;
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+
+    osc1.connect(gain);
+    osc2.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 1.0);
+    osc2.stop(now + 1.0);
+  }
+
+  canvas.addEventListener("mousedown", (e) => {
+    drawing = true;
+    lastX = e.offsetX;
+    lastY = e.offsetY;
+    ctx.strokeStyle = currentColor;
+    ctx.lineWidth = 4;
+  });
+
+  canvas.addEventListener("mouseup", () => drawing = false);
+
+  canvas.addEventListener("mousemove", (e) => {
+    if (!drawing) return;
+
+    ctx.beginPath();
+    ctx.moveTo(lastX, lastY);
+    ctx.lineTo(e.offsetX, e.offsetY);
+    ctx.stroke();
+
+    const dx = e.offsetX - lastX;
+    const dy = e.offsetY - lastY;
+    const length = Math.sqrt(dx*dx + dy*dy);
+
+    const baseFreq = colorNotes[currentColor] || 261.63;
+    let adjustedFreq = baseFreq + (100 - Math.min(length, 100));
+
+    // 옥타브 구간 결정
+    const h = canvas.height;
+    if (e.offsetY > (2/3) * h) {
+      // 맨 아래: 1옥타브 (그대로)
+      adjustedFreq = adjustedFreq;
+    } else if (e.offsetY > (1/3) * h) {
+      // 중간: 2옥타브
+      adjustedFreq *= 2;
+    } else {
+      // 위쪽: 3옥타브
+      adjustedFreq *= 4;
+    }
+
+    playBell(adjustedFreq);
+
+    recordedNotes.push({
+      freq: adjustedFreq,
+      time: audioCtx.currentTime % (loopInterval / 1000)
+    });
+
+    lastX = e.offsetX;
+    lastY = e.offsetY;
+  });
+
+  // 루프 재생
+  setInterval(() => {
+    const now = audioCtx.currentTime;
+    recordedNotes.forEach(note => {
+      const delay = note.time;
+      const osc1 = audioCtx.createOscillator();
+      osc1.type = "sine";
+      osc1.frequency.value = note.freq;
+
+      const osc2 = audioCtx.createOscillator();
+      osc2.type = "sine";
+      osc2.frequency.value = note.freq * 2;
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.25, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 1.0);
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc1.start(now + delay);
+      osc2.start(now + delay);
+      osc1.stop(now + delay + 1.0);
+      osc2.stop(now + delay + 1.0);
+    });
+  }, loopInterval);
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth - 100; // 팔레트 너비 제외
+    canvas.height = window.innerHeight;
+  }
+  window.addEventListener("resize", resizeCanvas);
+</script>
+</body>
+</html>
